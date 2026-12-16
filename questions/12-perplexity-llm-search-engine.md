@@ -54,6 +54,33 @@ flowchart TB
     Gateway -->|1. Source Cards First<br/>2. Streamed Answer + Citations| User
 ```
 
+### Full End-to-End Speculative RAG & Streaming Citation Flowchart
+
+```mermaid
+flowchart TD
+    Query(["User Submits Search Query"]) --> Rewrite["Rewrite Follow-Up into Standalone Query"]
+    Rewrite --> FreshClass["Classify Time-Sensitivity (Volatile / Semi / Evergreen)"]
+    FreshClass --> CacheCheck{"Fresh Semantic Cache Hit\nWithin TTL?"}
+    CacheCheck -->|Hit| StreamCached["Stream Cached Answer + Sources"]
+    CacheCheck -->|Miss| SpecFork["Parallel Fork: Query Planner + Speculative Search"]
+
+    SpecFork --> Hybrid["Hybrid Retrieval: Web BM25 + Fresh Vector Index"]
+    Hybrid --> Dedupe["Filter SEO Spam & MinHash Deduplicate"]
+    Dedupe --> StaleCheck{"Top-3 URLs Stale?"}
+    StaleCheck -->|Yes| LiveFetch["Selective Live HTTP Fetch (400ms Hard Timeout)"]
+    StaleCheck -->|No| Rerank["Cross-Encoder Reranker (Top 30 -> Top 8 Chunks)"]
+    LiveFetch --> Rerank
+
+    Rerank --> RelCheck{"Top Score >= Threshold?"}
+    RelCheck -->|No| NoSources["Refuse to Guess: Suggest Broadened Queries"]
+    RelCheck -->|Yes| EmitSources["Push SSE event: sources (~550ms Perceived Latency)"]
+
+    EmitSources --> TagXML["Wrap Chunks in <source id=1..8> Delimiters"]
+    TagXML --> Synth["Synthesis LLM Streams Tokens with [1][2]"]
+    Synth --> CiteCheck["Bracket Buffer Validates ID in 1..N + Async Entailment"]
+    CiteCheck --> FollowUps["Generate Follow-Up Questions & End SSE"]
+```
+
 ---
 
 ## 4. Core Data Models & APIs

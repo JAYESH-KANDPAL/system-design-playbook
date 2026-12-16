@@ -45,6 +45,33 @@ flowchart TB
     Sampler -->|EOS / Max Tokens| Sched
 ```
 
+### Full End-to-End Iteration-Level Scheduler & Paged KV Flowchart
+
+```mermaid
+flowchart TD
+    Arrive(["Caller Arrives (Up to 100 Sync)"]) --> CapCheck{"Active + Waiting >= Cap?"}
+    CapCheck -->|Yes| Reject429["Fail Fast: 429 Too Many Requests"]
+    CapCheck -->|No| Tokenize["Async Rust/C++ Tokenizer -> Waiting Queue"]
+
+    Tokenize --> StepLoop["Start Next GPU Step (~20ms Iteration)"]
+    StepLoop --> Disconnect{"Any Active Client\nDisconnected?"}
+    Disconnect -->|Yes| FreeKV["Abort Request & Free Physical KV Blocks"]
+    Disconnect -->|No| KVWater{"Free KV Blocks > 15%?"}
+
+    FreeKV --> KVWater
+    KVWater -->|Yes| Admit["Admit Waiting Request + Check Radix Prefix Tree"]
+    KVWater -->|No (Memory Pressure)| Preempt["LIFO Preempt Newest Request (Swap CPU or Recompute)"]
+
+    Admit --> Budget["Pack Step Batch <= 512 Tokens:\nAll Active Decodes + 1 Prefill Chunk"]
+    Preempt --> Budget
+    Budget --> Forward["Single GPU Forward Pass (FlashAttention + PagedAttention)"]
+    Forward --> Sample["GPU Sample 1 Token per Request"]
+    Sample --> DoneCheck{"Hit EOS or max_tokens?"}
+    DoneCheck -->|Yes| Evict["Free KV Blocks & Close Stream"]
+    DoneCheck -->|No| StreamTok["Async Detokenize & Push SSE Token"]
+    StreamTok --> StepLoop
+```
+
 ---
 
 ## 4. Deep Dives (The Hard Parts)

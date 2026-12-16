@@ -51,6 +51,33 @@ flowchart TB
     end
 ```
 
+### Full End-to-End Global < 50ms Inference & Hedged Fallback Flowchart
+
+```mermaid
+flowchart TD
+    Req(["Global Client Request"]) --> GeoDNS["Anycast / Geo-DNS Routes to Nearest Regional POP"]
+    GeoDNS --> Gateway["Regional Inference Gateway"]
+    Gateway --> L1Check{"In-Process L1 RAM Cache\n(Static Features)?"}
+
+    L1Check -->|Partial Hit| MGET["Parallel Batch MGET to Regional Redis/Aerospike"]
+    MGET --> Hedge{"Response > 10ms?"}
+    Hedge -->|Yes| FireHedge["Fire Hedged Read to Regional Replica (Take First)"]
+    Hedge -->|No| MergeFeat["Assemble Hydrated Feature Vector"]
+    FireHedge --> TimeoutCheck{"Missing Keys?"}
+    TimeoutCheck -->|Yes| Impute["Impute Regional Defaults + Tag degraded_features=true"]
+    TimeoutCheck -->|No| MergeFeat
+    Impute --> MergeFeat
+
+    MergeFeat --> TritonCall["Send via UDS/gRPC to Triton (2ms Dynamic Micro-Batch)"]
+    TritonCall -.->|Async 1% Mirror| Shadow["Shadow Model v15 (Drift Check)"]
+    TritonCall --> HealthCheck{"Latency < 45ms &\nNo Error?"}
+
+    HealthCheck -->|Yes| LogVec["Async Log Exact Feature Vector + Score to Kafka"]
+    HealthCheck -->|Degraded| Fallback["Fallback to Warm v14 or In-Process Heuristic"]
+    LogVec --> Resp(["Return Score (< 50ms p99)"])
+    Fallback --> Resp
+```
+
 ---
 
 ## 4. Core Data Models & APIs

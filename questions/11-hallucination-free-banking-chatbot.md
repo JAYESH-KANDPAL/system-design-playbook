@@ -49,6 +49,39 @@ flowchart TB
     Verifier -.->|Immutable Audit Log| Compliance[(WORM Audit Archive<br/>7-Year Retention)]
 ```
 
+### Full End-to-End Anti-Hallucination & Transactional FSM Flowchart
+
+```mermaid
+flowchart TD
+    Msg(["Authenticated User Message"]) --> AuthBind["Bind Session user_id from Signed OAuth Token"]
+    AuthBind --> InjCheck{"Prompt Injection / Jailbreak\nClassifier?"}
+    InjCheck -->|Detected| BlockMsg["Return Safe Refusal + Log Security Event"]
+    InjCheck -->|Clean| Intent{"Intent Router"}
+
+    Intent -->|Write Action (Transfer/Freeze)| FSM["Deterministic Finite State Machine"]
+    FSM --> Slots{"All Required Slots Filled?"}
+    Slots -->|No| AskSlot["Ask Clarifying Question"]
+    Slots -->|Yes| ConfirmCard["Render Native UI Confirmation Card + Step-Up MFA"]
+    ConfirmCard -->|User Signs with FaceID| ExecAPI["Execute Core Banking API (Idempotency Key)"]
+
+    Intent -->|Policy FAQ| RAG["Query Approved Versioned Policy Index"]
+    RAG --> ScoreCheck{"Retrieval Score >= tau?"}
+    ScoreCheck -->|No| Handoff["Escalate to Human Specialist"]
+
+    Intent -->|Account Read| ReadAPI["Call Core Banking Read API (Session-Scoped)"]
+    ReadAPI --> FactEnv["Wrap Canonical Facts + Verifiable Tokens"]
+    ScoreCheck -->|Yes| GenLLM["Grounded LLM Generates Reply (Temp = 0)"]
+    FactEnv --> GenLLM
+    ExecAPI --> FactEnv
+
+    GenLLM --> NumGate{"100% Numbers, Dates & Masks\nMatch Tool/RAG Verbatim?"}
+    NumGate -->|Mismatch| DetFallback["Render Deterministic Template from Verified JSON"]
+    NumGate -->|Match| NLIGate{"NLI Entailment Check\nPasses?"}
+    NLIGate -->|Fail| DetFallback
+    NLIGate -->|Pass| AuditLog["Write 7-Year WORM Audit Log & Reply"]
+    DetFallback --> AuditLog
+```
+
 ---
 
 ## 4. Core Data Models & APIs

@@ -46,6 +46,31 @@ flowchart LR
     Workers -->|Max Retries Exhausted| DLQ["Dead-Letter Store (Postgres/S3)"]
 ```
 
+### Full End-to-End Delivery, Circuit Breaker & Retry Flowchart
+
+```mermaid
+flowchart TD
+    Event(["Internal Service Publishes Event"]) --> Fanout["Fan-Out Service Resolves Subscribed Endpoints"]
+    Fanout --> Circuit{"Endpoint Circuit\nBreaker State?"}
+    Circuit -->|OPEN| DelayQ["Defer Directly to Tiered Delay Queue (Skip Workers)"]
+    Circuit -->|CLOSED / HALF-OPEN| Sem{"Per-Endpoint\nConcurrency Cap OK?"}
+    Sem -->|Saturated| DelayQ
+    Sem -->|Acquired| Sign["Sign Body with HMAC-SHA256 + Timestamp"]
+
+    Sign --> DNS["Egress Proxy: Single DNS Resolve & Validate IP"]
+    DNS --> SSRF{"Private / Link-Local /\nLoopback IP?"}
+    SSRF -->|Yes| BlockSSRF["Block Request & Log Security Violation"]
+    SSRF -->|No| Post["HTTPS POST (5s Connect / 10s Read / No Redirects)"]
+
+    Post --> Status{"Response Status?"}
+    Status -->|2xx Success| LogOK["Log Success to ClickHouse & Close Half-Open"]
+    Status -->|4xx/5xx/Timeout| UpdateCB["Update Failure Window (Trip OPEN if >= 95%)"]
+    UpdateCB --> RetryCheck{"Retries < Max (72h)?"}
+    RetryCheck -->|Yes| Backoff["Schedule in Bucketed Delay Topic + +-20% Jitter"]
+    RetryCheck -->|No| MoveDLQ["Move to DLQ & Alert Tenant"]
+    Backoff --> DelayQ
+```
+
 ---
 
 ## 4. Core Data Models & APIs

@@ -46,6 +46,28 @@ flowchart TB
     Verifier -->|Fail / Unverified Claim| Fallback["Regenerate or Drop Claim"]
 ```
 
+### Full End-to-End Incremental Summarization & Verification Flowchart
+
+```mermaid
+flowchart TD
+    NewRev(["New Review Arrives on Kafka"]) --> Filter{"Spam / Bot / Duplicate\nClassifier?"}
+    Filter -->|Spam| Drop["Quarantine & Exclude from Corpus"]
+    Filter -->|Clean| Map8B["8B Extractor (Once): Output JSON (Aspect, Sentiment, Quote)"]
+    Map8B --> Store[(Store Atomic Claims in AspectStore)]
+
+    Store --> DirtyCheck{"New Reviews >= max(10, 5%)\nOR Safety Spike?"}
+    DirtyCheck -->|No| WaitMore["Wait for More Reviews (No LLM Cost)"]
+    DirtyCheck -->|Yes| Cluster["Cluster Claims by Variant & Weight by Recency + Verified"]
+
+    Cluster --> TopK["Select Top 8-10 Aspects + 5 Quotes Each (~3k Tokens)"]
+    TopK --> WrapXML["Wrap Quotes in XML Delimiters (Prompt-Injection Guard)"]
+    WrapXML --> SynthLLM["Synthesizer LLM Generates Summary + [R1][R2] Citations"]
+
+    SynthLLM --> NLIGate{"NLI Entailment &\n>= k Distinct Reviews?"}
+    NLIGate -->|Fail Sentence| Strip["Drop Unverified Sentence or Re-Prompt at Temp=0"]
+    NLIGate -->|Pass| Publish["Publish Summary + Clickable Citations to CDN/Redis"]
+```
+
 ---
 
 ## 4. Core Data Models & APIs
