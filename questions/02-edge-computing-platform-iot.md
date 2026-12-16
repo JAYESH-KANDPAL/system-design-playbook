@@ -47,6 +47,34 @@ flowchart LR
     end
 ```
 
+### Full End-to-End Edge Sync & Unbrickable OTA Flowchart
+
+```mermaid
+flowchart TD
+    Sensor["Local Sensor Emits Event"] --> LocalBus["Local MQTT Broker"]
+    LocalBus --> WasmRule["Wasm / Container Edge Runtime"]
+    WasmRule -->|Critical Threshold| Actuator["Trigger Local Actuator (< 5ms)"]
+    WasmRule -->|Classify Priority| QueueTier{"Event Priority?"}
+
+    QueueTier -->|P0 Alert| P0Disk["Write P0 RocksDB Queue (Protected)"]
+    QueueTier -->|P1 Telemetry| DiskCheck{"Disk > 80%?"}
+    DiskCheck -->|Yes| Evict["FIFO Evict Oldest P1"] --> P1Disk["Write P1 Ring Buffer"]
+    DiskCheck -->|No| P1Disk
+
+    P0Disk --> WanCheck{"WAN Connected?"}
+    P1Disk --> WanCheck
+    WanCheck -->|Offline| BufferWait["Stay Buffered Locally (24h+ Safe)"]
+    WanCheck -->|Online| Drain["Jittered Token-Bucket Drain (P0 First)"]
+    Drain --> CloudIngest["Cloud Broker -> Idempotent Dedup -> Kafka/TSDB"]
+
+    OTACtrl["OTA Controller Canary Ring"] -->|Signed Delta Bundle| Download["Edge Downloads & Verifies Signature"]
+    Download --> FlashB["Write to Inactive Partition B"]
+    FlashB --> Reboot["Reboot into Partition B (Pending)"]
+    Reboot --> Watchdog{"Health + Cloud mTLS\nWithin 5 Min?"}
+    Watchdog -->|Pass| CommitB["Mark Partition B Permanent"]
+    Watchdog -->|Fail / Timeout| RollbackA["Bootloader Auto-Rollback to Partition A"]
+```
+
 ---
 
 ## 4. Core Data Models & APIs

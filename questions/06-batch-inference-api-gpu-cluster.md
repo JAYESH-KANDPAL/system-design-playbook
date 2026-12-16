@@ -47,6 +47,36 @@ flowchart TB
     Finalizer -->|Notify| Client
 ```
 
+### Full End-to-End Batch Scheduling & Spot Recovery Flowchart
+
+```mermaid
+flowchart TD
+    Upload["Client Uploads JSONL to S3"] --> Submit["POST /v1/batches (model_id, sla_tier)"]
+    Submit --> Split["Splitter Chunks Input into 10k-Row Byte-Range Shards"]
+    Split --> Queue["Enqueue into Fair-Share + EDF Priority Queue"]
+
+    Queue --> Sched{"GPU Scheduler:\nModel Affinity + Slack?"}
+    Sched -->|SLA Threat & No Spot| ScaleOnDemand["Provision On-Demand GPU Node"]
+    Sched -->|Match Found| Lease["Lease Shard (30s Heartbeat TTL) to GPU Worker"]
+
+    Lease --> Sort["Sort Rows by Prompt Length & Group Shared Prefixes"]
+    Sort --> Infer["Run vLLM/SGLang Offline Batch + Radix Prefix Cache"]
+    Infer --> SpotSig{"Spot SIGTERM or\n500 Rows Done?"}
+
+    SpotSig -->|Checkpoint| FlushS3["Flush Partial JSONL to S3 + Update checkpoint_row"]
+    SpotSig -->|Spot Preemption| Drain["Drain In-Flight (< 5s) -> Flush S3 -> Release Lease"]
+    Drain --> Queue
+
+    FlushS3 --> RowErr{"Poison Pill Row?"}
+    RowErr -->|Yes| Isolate["Log custom_id Error & Continue"]
+    RowErr -->|No| ShardDone{"Shard Complete?"}
+    Isolate --> ShardDone
+    ShardDone -->|No| Infer
+    ShardDone -->|Yes| MarkDone["Mark Shard DONE in Postgres"]
+    MarkDone --> AllDone{"All Shards DONE?"}
+    AllDone -->|Yes| Merge["Publish S3 Output Manifest & Fire Webhook"]
+```
+
 ---
 
 ## 4. Core Data Models & APIs

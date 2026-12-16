@@ -43,6 +43,34 @@ flowchart LR
     WarmPool -->|Bad Records| DLQ["Dead-Letter Queue (S3 / Kafka)"]
 ```
 
+### Full End-to-End Serverless Execution & 2PC Commit Flowchart
+
+```mermaid
+flowchart TD
+    Trigger(["Kafka Event / S3 Arrival / Cron"]) --> Compile["Compile SQL/Python to Substrait Plan"]
+    Compile --> Acquire["Acquire Idle Firecracker MicroVM (< 200ms)"]
+    Acquire --> Inject["Inject Plan + Virtual Key-Group Assignments + IAM Token"]
+    Inject --> LazyLoad["Lazy-Load Assigned RocksDB SSTables from S3"]
+
+    LazyLoad --> ReadSrc["Read Batch via Vectorized Arrow Engine"]
+    ReadSrc --> Validate{"Schema / Type Valid?"}
+    Validate -->|Bad Rows| RouteDLQ["Write Bad Rows + Offset to Tenant DLQ"]
+    Validate -->|Valid Rows| Transform["Execute Filter / Join / Window (Spill to NVMe if OOM)"]
+
+    Transform --> SkewCheck{"Hot Key Skew Detected?"}
+    SkewCheck -->|Yes| SaltAgg["Salted 2-Stage Aggregation"]
+    SkewCheck -->|No| NormalAgg["Standard Vectorized Aggregation"]
+
+    SaltAgg --> WriteParquet["Write Uncommitted UUID Parquet Files to S3 (Prepare)"]
+    NormalAgg --> WriteParquet
+    WriteParquet --> Barrier{"All Workers Pass\nCheckpoint Barrier?"}
+    Barrier -->|Crash / Timeout| Rollback["GC Uncommitted Files & Replay Last Committed Offset"]
+    Barrier -->|Success| AtomicCAS["Coordinator Atomic CAS on Iceberg Catalog (Commit)"]
+    AtomicCAS --> IdleCheck{"Idle > 60s?"}
+    IdleCheck -->|Yes| Scrub["Scrub & Return MicroVM to Warm Pool (Scale to 0)"]
+    IdleCheck -->|No| ReadSrc
+```
+
 ---
 
 ## 4. Core Data Models & APIs

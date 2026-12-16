@@ -49,6 +49,33 @@ flowchart TB
     SyncSvc --> VectorDB
 ```
 
+### Full End-to-End Autocomplete & Repo Context Flowchart
+
+```mermaid
+flowchart TD
+    Keystroke["Developer Types in IDE"] --> LocalCache{"Matches Local\nType-Ahead Buffer?"}
+    LocalCache -->|Yes| InstantShow["Render Buffered Ghost Text (< 1ms)"]
+    LocalCache -->|No| Debounce["Wait 50-75ms Debounce"]
+
+    Debounce -->|New Keystroke| Cancel["Send HTTP/2 RST_STREAM to Abort Prior"]
+    Debounce -->|Pause| Assemble["Assemble Context: Prefix/Suffix + LSP Types + Open Tabs"]
+    Assemble --> EdgeGW["Geo-Routed Edge Gateway (ZDR Mode)"]
+    EdgeGW --> HashRoute["Consistent Hash (user_id, file_path) -> GPU Replica"]
+
+    HashRoute --> ShedCheck{"GPU Load > 90%?"}
+    ShedCheck -->|Yes| TrimCtx["Trim Prompt Context 2000 -> 800 Tokens"]
+    ShedCheck -->|No| FullCtx["Keep Full Prompt Context"]
+
+    TrimCtx --> RadixHit{"KV-Cache Prefix Hit?"}
+    FullCtx --> RadixHit
+    RadixHit -->|Hit| SkipPrefill["Reuse Warm Prefix KV Blocks"]
+    RadixHit -->|Miss| Prefill["Run Prefill"]
+
+    SkipPrefill --> SpecDecode["Speculative Decoding (0.5B Draft + 14B Target)"]
+    Prefill --> SpecDecode
+    SpecDecode --> StreamIDE["Stream Tokens to IDE Ghost Text (< 150ms p95)"]
+```
+
 ---
 
 ## 4. Core Data Models & APIs

@@ -51,6 +51,30 @@ Notice the two-layer defense:
 1. **Collection Layer (Distributed Aggregation / Prio):** Clients split their telemetry vector into two cryptographic secret shares ($S_1, S_2$) so neither Aggregator 1 nor Aggregator 2 ever sees a single user's raw event—only the *sum* of a batch of ≥ $k$ users is ever reconstructed.
 2. **Query Layer (Central DP + Privacy Budget Accountant):** Even on aggregated data, an analyst could run 1,000 overlapping queries to isolate one user. The DP-SQL engine adds calibrated Laplace/Gaussian noise and debits a strict **privacy budget ($\epsilon$)** per dataset/epoch.
 
+### Full End-to-End Private Collection & DP Query Flowchart
+
+```mermaid
+flowchart TD
+    Client["Client Device"] --> Bound["Clip User Contribution (Max C Events/Day)"]
+    Bound --> Split["Split Vector into Secret Shares S1, S2 + SNIP Proof"]
+    Split -->|Via OHTTP Relay| Strip["Edge Relay Strips IP & Shuffles (10-30s Jitter)"]
+    Strip --> AuthTok{"Valid Privacy Pass Token?"}
+    AuthTok -->|No| DropSybil["Drop Sybil Report"]
+    AuthTok -->|Yes| Route["Send S1 -> Aggregator 1, S2 -> Aggregator 2"]
+
+    Route --> ZKP{"Joint MPC SNIP Proof Valid?"}
+    ZKP -->|Invalid / Poisoned| DropPoison["Discard Report Without Decrypting"]
+    ZKP -->|Valid| SumBatch["Accumulate into 5-Min Tumbling Batch"]
+    SumBatch --> CohortCheck{"Batch Size >= k?"}
+    CohortCheck -->|Yes| Reconstruct["Reconstruct Aggregate Histogram + Add DP Noise"]
+    Reconstruct --> Warehouse[("Private Analytics Warehouse")]
+
+    Analyst["Analyst Submits SQL Query"] --> Budget{"Atomic Epsilon Check:\nspent + cost <= total?"}
+    Budget -->|Exhausted| Reject["Reject Query (Wait for Next Epoch)"]
+    Budget -->|Approved| RunDP["Execute DP-SQL + Suppress Buckets < tau"]
+    RunDP --> Return["Return Noisy Aggregates + Confidence Intervals"]
+```
+
 ---
 
 ## 4. Core Data Models & APIs

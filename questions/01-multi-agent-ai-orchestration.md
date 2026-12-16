@@ -62,6 +62,40 @@ I would split the system into two cleanly separated planes:
 1. **Control & Durability Plane (Event-Sourced Orchestrator):** Owns the state machine, retries, timers, HITL pauses, and budgets. Every state transition is persisted before dispatching the next step.
 2. **Execution & Streaming Plane (Stateless Workers + Pub/Sub):** LLM workers and sandboxed tool workers execute individual steps, stream tokens directly to a low-latency Pub/Sub (NATS/Redis Streams) for the client, and report the final step outcome back to the orchestrator.
 
+### Full End-to-End Execution & Guardrail Flowchart
+
+```mermaid
+flowchart TD
+    Start(["Client Submits Prompt / Goal"]) --> Auth["Auth & Mint Run ID + Budget Cap"]
+    Auth --> InitLog["Persist WORKFLOW_STARTED in Event Log"]
+    InitLog --> NextStep{"Scheduler: Next Step?"}
+
+    NextStep -->|Budget / Max Steps Hit| Synth["Force SynthesizeBestEffort Node"]
+    NextStep -->|Loop Detected| Breaker["Inject Circuit-Breaker System Prompt"]
+    Breaker --> Synth
+
+    NextStep -->|LLM Reasoning Step| BudgetCheck["Atomic Redis DECRBYFLOAT Budget"]
+    BudgetCheck -->|Insufficient Budget| Synth
+    BudgetCheck -->|OK| SemCache{"Semantic Cache Hit?"}
+    SemCache -->|Hit| EmitCache["Stream Cached Response via NATS"]
+    SemCache -->|Miss| CallLLM["Call Primary LLM (Fallback on 429/5xx)"]
+    CallLLM --> StreamTok["Stream Tokens to Client + Record Cost"]
+    StreamTok --> Decide{"LLM Output Action?"}
+
+    Decide -->|Final Answer| Complete(["Persist WORKFLOW_COMPLETED & Return"])
+    Decide -->|HITL Approval Needed| WaitSig["Persist WAITING_FOR_SIGNAL & Evict Memory"]
+    WaitSig -->|Human Approves/Rejects| NextStep
+    Decide -->|Tool Call| MintToken["Mint 60s Scoped Capability Token + Idempotency Key"]
+    MintToken --> Sandbox["Execute in Firecracker MicroVM"]
+    Sandbox --> SizeCheck{"Output > 4KB?"}
+    SizeCheck -->|Yes| StoreS3["Store in S3 & Pass Artifact Handle"]
+    SizeCheck -->|No| InlineOut["Append Inline Tool Output"]
+    StoreS3 --> NextStep
+    InlineOut --> NextStep
+    EmitCache --> NextStep
+    Synth --> Complete
+```
+
 ---
 
 ## 4. Core Data Models & APIs
