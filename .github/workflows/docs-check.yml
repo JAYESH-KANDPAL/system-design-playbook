@@ -1,0 +1,20 @@
+name: Docs Sanity Check
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify README and question deep dives
+        run: |
+          test -s README.md
+          COUNT=$(find questions -type f -name '*.md' | wc -l)
+          echo "Found $COUNT markdown deep-dive files."
+          test "$COUNT" -ge 12
+          echo "All system design markdown files verified."
